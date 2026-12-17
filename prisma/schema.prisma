@@ -231,3 +231,25 @@ model ImportSchemaRecord {
   @@index([orgId])
   @@map("import_schemas")
 }
+
+// Persönliche API-Tokens für den MCP-Zugang (/mcp). Anders als die übrigen
+// Tabellen NICHT Teil des Snapshot-Mechanismus (saveAll), sondern direkt über
+// server/mcp/apiTokens.ts gelesen/geschrieben. Klartext-Tokens werden nie
+// gespeichert, nur ihr SHA-256-Hash.
+model ApiToken {
+  id         String    @id
+  userId     String
+  orgId      String?
+  name       String
+  tokenHash  String    @unique
+  prefix     String
+  scope      String    @default("read")
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  revokedBy  String?
+
+  @@index([userId])
+  @@map("api_tokens")
+}

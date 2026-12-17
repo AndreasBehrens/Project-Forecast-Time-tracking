@@ -337,9 +337,9 @@ export interface AuditLogChange {
 export interface AuditLogEntry {
   id: string;
   orgId: string;
-  entityType: 'TIME_ENTRY' | 'WORKING_TIME' | 'FORECAST' | 'PROJECT' | 'USER' | 'RATE' | 'ORGANIZATION' | 'CLIENT' | 'TASK' | 'JOB_ROLE' | 'PARTNER' | 'PERIOD_LOCK' | 'IMPORT_BATCH';
+  entityType: 'TIME_ENTRY' | 'WORKING_TIME' | 'FORECAST' | 'PROJECT' | 'USER' | 'RATE' | 'ORGANIZATION' | 'CLIENT' | 'TASK' | 'JOB_ROLE' | 'PARTNER' | 'PERIOD_LOCK' | 'IMPORT_BATCH' | 'API_TOKEN';
   entityId: string;
-  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVE' | 'REJECT' | 'CORRECT_AFTER_APPROVAL' | 'LOCK_PERIOD' | 'UNLOCK_PERIOD' | 'IMPORT' | 'REVERT_IMPORT';
+  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVE' | 'REJECT' | 'CORRECT_AFTER_APPROVAL' | 'LOCK_PERIOD' | 'UNLOCK_PERIOD' | 'IMPORT' | 'REVERT_IMPORT' | 'REVOKE' | 'MCP_TOOL_CALL';
   userId: string;
   userName: string;
   timestamp: string;

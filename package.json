@@ -22,6 +22,7 @@
   "dependencies": {
     "@azure/communication-email": "^1.1.0",
     "@google/genai": "^2.4.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.19.3",
     "@tailwindcss/vite": "^4.1.14",
     "@types/cors": "^2.8.19",

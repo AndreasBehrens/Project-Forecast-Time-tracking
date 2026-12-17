@@ -27,6 +27,16 @@ import pdfParse from 'pdf-parse/lib/pdf-parse.js';
 import { parseClockifyPdfText, mapDayType } from './clockifyPdfParser.js';
 import { BUILTIN_SCHEMAS, CLOCKIFY_CSV_SCHEMA, deriveSchemaFromCsv, deriveSchemaFromRows, resolveColumns, importSchemaJsonSchema, validateImportSchema, type ImportSchema } from './import/schema.js';
 import { parseImportFile, sha256 } from './import/fileParser.js';
+import { createMcpRouter } from './mcp/router.js';
+import {
+  CreateApiTokenSchema,
+  MAX_ACTIVE_TOKENS_PER_USER,
+  PrismaApiTokenRepository,
+  createApiToken,
+  toApiTokenView,
+  tokenStatus,
+  type ApiTokenRepository
+} from './mcp/apiTokens.js';
 import { buildClockifyXlsx, buildTimesheetXlsx, aggregateByTask, safeFilePart, XLSX_MIME, generateDetailedTimeReport, normalizeDateParam } from './xlsxExports.js';
 
 export interface CreateAppOptions {
@@ -35,6 +45,8 @@ export interface CreateAppOptions {
    * In Tests auf `false` gesetzt, um den vollständigen Vite-Start zu vermeiden.
    */
   serveStatic?: boolean;
+  /** Speicher für persönliche API-Tokens (MCP). Standard: PostgreSQL via Prisma; in Tests In-Memory. */
+  apiTokenRepository?: ApiTokenRepository;
 }
 
 /**
@@ -45,6 +57,7 @@ export interface CreateAppOptions {
  */
 export async function createApp(options: CreateAppOptions = {}): Promise<express.Express> {
   const { serveStatic = true } = options;
+  const apiTokenRepository: ApiTokenRepository = options.apiTokenRepository ?? new PrismaApiTokenRepository();
   const app = express();
   const jwtSecret = getJwtSecret();
   let requestTraceSequence = 0;
@@ -1695,10 +1708,82 @@ export async function createApp(options: CreateAppOptions = {}): Promise<express
   });
 
   // -------------------------------------------------------------
+  // PERSÖNLICHE API-TOKENS (MCP-Zugang) – Verwaltung über die Browser-Session
+  // -------------------------------------------------------------
+  // Admins/Superadmins dürfen Tokens aller Nutzer ihres Mandanten sehen und widerrufen.
+  const apiTokenAdminUserIds = (actorId: string): string[] | null => {
+    const info = storage.getActorRoleInfo(actorId);
+    if (info.isSuperAdmin) return null; // alle
+    if (info.isAdmin) return storage.getUsers().map(u => u.id);
+    return [actorId];
+  };
+  const userNameOf = (userId: string) => storage.getUsers(true).find(u => u.id === userId)?.name;
+
+  app.get('/api/api-tokens', asyncHandler(async (req, res) => {
+    const actorId = getActorId(req);
+    const wantAll = req.query.all === 'true';
+    const scope = wantAll ? apiTokenAdminUserIds(actorId) : [actorId];
+    const records = await apiTokenRepository.list(scope ? { userIds: scope } : undefined);
+    res.json(records.map(r => toApiTokenView(r, userNameOf(r.userId))));
+  }));
+
+  app.post('/api/api-tokens', validateBody(CreateApiTokenSchema), asyncHandler(async (req, res) => {
+    const actorId = getActorId(req);
+    const actor = storage.getUsers(true).find(u => u.id === actorId);
+    if (!actor) throw new ForbiddenError('Nutzer nicht gefunden');
+    const own = await apiTokenRepository.list({ userIds: [actorId] });
+    if (own.filter(r => tokenStatus(r) === 'ACTIVE').length >= MAX_ACTIVE_TOKENS_PER_USER) {
+      throw new BadRequestError(`Maximal ${MAX_ACTIVE_TOKENS_PER_USER} aktive API-Tokens pro Nutzer`);
+    }
+    const { name, expiresInDays } = req.body as { name: string; expiresInDays: number };
+    const { plainToken, record } = await createApiToken(apiTokenRepository, {
+      userId: actorId,
+      orgId: storage.getActiveOrgId(),
+      name,
+      expiresInDays
+    });
+    storage.logApiTokenEvent({
+      actorId,
+      tokenId: record.id,
+      action: 'CREATE',
+      changes: [{ field: 'apiToken', oldValue: null, newValue: `${record.prefix}… (${record.name}, ${expiresInDays} Tage)` }],
+      reason: 'Persönlicher API-Token (MCP, lesend) erstellt'
+    });
+    res.status(201).json({ token: plainToken, apiToken: toApiTokenView(record, actor.name) });
+  }));
+
+  app.delete('/api/api-tokens/:id', asyncHandler(async (req, res) => {
+    const actorId = getActorId(req);
+    const record = await apiTokenRepository.findById(req.params.id);
+    const scope = apiTokenAdminUserIds(actorId);
+    if (!record || (scope && !scope.includes(record.userId))) {
+      throw new NotFoundError('API-Token nicht gefunden');
+    }
+    if (!record.revokedAt) {
+      await apiTokenRepository.revoke(record.id, actorId, new Date());
+      storage.logApiTokenEvent({
+        actorId,
+        tokenId: record.id,
+        action: 'REVOKE',
+        changes: [{ field: 'apiToken', oldValue: `${record.prefix}… (${record.name})`, newValue: 'widerrufen' }],
+        reason: record.userId === actorId ? 'Eigenen API-Token widerrufen' : `API-Token von ${userNameOf(record.userId) || record.userId} widerrufen`
+      });
+    }
+    const updated = await apiTokenRepository.findById(record.id);
+    res.json(toApiTokenView(updated || record, userNameOf(record.userId)));
+  }));
+
+  // -------------------------------------------------------------
   // API 404 – unbekannte /api-Routen liefern strukturiertes JSON
   // (muss VOR dem SPA-Catch-All stehen).
   // -------------------------------------------------------------
   app.use('/api', apiNotFoundHandler);
+
+  // -------------------------------------------------------------
+  // MCP-ENDPUNKT (Streamable HTTP, zustandslos) – Auth über persönliche
+  // API-Tokens; muss VOR dem SPA-Catch-All stehen.
+  // -------------------------------------------------------------
+  app.use('/mcp', createMcpRouter({ storage, tokenRepository: apiTokenRepository }));
 
   // -------------------------------------------------------------
   // VITE / STATIC SERVING (optional, für Tests deaktivierbar)

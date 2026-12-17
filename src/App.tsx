@@ -12,6 +12,7 @@ import { ForecastView } from './components/ForecastView';
 import { normalizeNavId } from './utils/navigation';
 import { ClockifyMigrationView } from './components/ClockifyMigrationView';
 import { ApiDocsView } from './components/ApiDocsView';
+import { ApiTokensView } from './components/ApiTokensView';
 import { OrganizationsManagementView } from './components/OrganizationsManagementView';
 import { Server } from 'lucide-react';
 
@@ -61,6 +62,7 @@ const MainLayout: React.FC = () => {
             {activeNav === 'forecast' && (isAdmin || isPM) && <ForecastView />}
             {activeNav === 'clockifyMigration' && (isAdmin || (isPM && isInternal)) && <ClockifyMigrationView />}
             {activeNav === 'apiDocs' && isAdmin && <ApiDocsView />}
+            {activeNav === 'apiTokens' && <ApiTokensView />}
             {activeNav === 'organizations' && isSuperAdmin && <OrganizationsManagementView />}
           </div>
         </main>
