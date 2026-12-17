@@ -5710,6 +5710,29 @@ export class StorageService {
     }
   }
 
+  /**
+   * Audit-Eintrag für persönliche API-Tokens (Erstellen, Widerrufen) und
+   * MCP-Tool-Aufrufe. Läuft über dieselbe SHA-256-Hash-Kette wie alle anderen
+   * Audit-Einträge.
+   */
+  public logApiTokenEvent(params: {
+    actorId: string;
+    tokenId: string;
+    action: 'CREATE' | 'REVOKE' | 'MCP_TOOL_CALL';
+    changes?: AuditLogEntry['changes'];
+    reason?: string;
+  }): void {
+    this.logAudit({
+      entityType: 'API_TOKEN',
+      entityId: params.tokenId,
+      action: params.action,
+      userId: params.actorId,
+      userName: this.users.find(u => u.id === params.actorId)?.name || params.actorId,
+      changes: params.changes || [],
+      reason: params.reason
+    });
+  }
+
   private logAudit(entry: Omit<AuditLogEntry, 'id' | 'orgId' | 'timestamp'>) {
     const id = `aud-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     const timestamp = new Date().toISOString();

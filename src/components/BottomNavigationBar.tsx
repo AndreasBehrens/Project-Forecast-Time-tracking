@@ -19,7 +19,8 @@ import {
   ChevronRight,
   Globe,
   MapPin,
-  Sparkles
+  Sparkles,
+  KeyRound
 } from 'lucide-react';
 import { CompanyLocationModal } from './CompanyLocationModal';
 
@@ -155,6 +156,13 @@ export const BottomNavigationBar: React.FC<BottomNavigationBarProps> = ({
       icon: Code,
       badge: 'REST',
       visible: isAdmin
+    },
+    {
+      id: 'apiTokens',
+      label: t.navApiTokens || 'API-Zugänge',
+      icon: KeyRound,
+      badge: 'MCP',
+      visible: true
     },
     {
       id: 'organizations',

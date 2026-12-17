@@ -16,7 +16,8 @@ import {
   User as UserIcon,
   Sparkles,
   Zap,
-  CheckCircle2
+  CheckCircle2,
+  KeyRound
 } from 'lucide-react';
 
 export type NavViewId =
@@ -28,6 +29,7 @@ export type NavViewId =
   | 'forecast'
   | 'clockifyMigration'
   | 'apiDocs'
+  | 'apiTokens'
   | 'organizations';
 
 interface SidebarNavItem {
@@ -153,6 +155,15 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
           badge: 'REST',
           badgeColor: 'bg-slate-700 text-slate-200',
           visible: isAdmin
+        },
+        {
+          id: 'apiTokens' as const,
+          label: t.navApiTokens,
+          icon: KeyRound,
+          badge: 'MCP',
+          badgeColor: 'bg-slate-700 text-slate-200',
+          // Jeder angemeldete Nutzer verwaltet seine eigenen persönlichen API-Tokens
+          visible: true
         },
         {
           id: 'organizations' as const,
