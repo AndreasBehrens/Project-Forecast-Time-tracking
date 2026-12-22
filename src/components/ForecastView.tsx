@@ -15,7 +15,6 @@ import {
   Info,
   Building2,
   FolderKanban,
-  Users,
   MapPin,
   ShieldAlert,
   UserCheck,
@@ -34,7 +33,8 @@ import {
   monthPhase,
   monthShortLabel,
   overbookingPreview,
-  planVsActualColumns
+  planVsActualColumns,
+  sanitizeFilters
 } from '../utils/forecastGrid';
 
 /** Kapazität je Person für einen Monat (vorhandene Logik aus /api/forecasts/employee-capacity). */
@@ -76,15 +76,33 @@ export const ForecastView: React.FC = () => {
     getPlanVsActual,
     currentUser,
     organization,
-    language
+    language,
+    clients
   } = useApp();
   const filtersState = useForecastQuickFilters();
   const [filters, setFilters] = filtersState;
 
+  // Gemerkte Filter auf veraltete IDs prüfen, damit keine Planungen unsichtbar weggefiltert werden.
+  useEffect(() => {
+    const next = sanitizeFilters(filters, {
+      clientIds: clients.map(c => c.id),
+      projectIds: projects.map(p => p.id),
+      userIds: users.map(u => u.id)
+    });
+    if (next !== filters) setFilters(next);
+  }, [filters, clients, projects, users]);
+
   // Finanzspalten (Geplanter Umsatz / Geplante Marge): Superadmin + Admin
   const canViewFinancials = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN' || currentUser?.id === 'u-1';
 
-  const [activeTab, setActiveTab] = useState<'grid' | 'aggregated' | 'capacity' | 'detail'>('grid');
+  // Drei Tabs: Planung (Raster + Monatsdetail), Projektübersicht, Kapazität
+  const [activeTab, setActiveTab] = useState<'planning' | 'aggregated' | 'capacity'>('planning');
+  const [planningMode, setPlanningMode] = useState<'grid' | 'month'>('grid');
+  const isMonthDetail = activeTab === 'planning' && planningMode === 'month';
+  const openMonthDetail = (month: string) => {
+    setSelectedMonth(month);
+    setPlanningMode('month');
+  };
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonthKey());
   const [comparisonList, setComparisonList] = useState<ForecastComparisonItem[]>([]);
   const [showNewForecastModal, setShowNewForecastModal] = useState(false);
@@ -110,11 +128,11 @@ export const ForecastView: React.FC = () => {
   const [fcChangeNote, setFcChangeNote] = useState('');
   const [fcMonth, setFcMonth] = useState(() => currentMonthKey());
 
-  const detailCapacity = useMonthCapacity(selectedMonth, activeTab === 'detail', forecasts, currentUser?.id);
+  const detailCapacity = useMonthCapacity(selectedMonth, isMonthDetail, forecasts, currentUser?.id);
   const dialogCapacity = useMonthCapacity(fcMonth, showNewForecastModal, forecasts, currentUser?.id);
 
   /** Öffnet den Planungsdialog, optional vorbelegt (z. B. aus einer Rasterzelle). */
-  const openPlanning = (target?: GridCellTarget) => {
+  const openPlanning = (target?: GridCellTarget, defaultMonth?: string) => {
     if (target) {
       setFcProjectId(target.projectId);
       setFcUserId(target.userId);
@@ -122,7 +140,7 @@ export const ForecastView: React.FC = () => {
       setFcHours(target.plannedHours !== undefined ? String(target.plannedHours) : '40');
       setFcChangeReason(target.plannedHours !== undefined ? 'SCOPE_CHANGE' : 'INITIAL_PLANNING');
     } else {
-      setFcMonth(activeTab === 'detail' ? selectedMonth : currentMonthKey());
+      setFcMonth(defaultMonth ?? (isMonthDetail ? selectedMonth : currentMonthKey()));
     }
     setShowNewForecastModal(true);
   };
@@ -206,21 +224,21 @@ export const ForecastView: React.FC = () => {
       {/* Top View Navigation Bar */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 w-full sm:w-auto bg-slate-100 p-1 rounded-xl">
-          {/* Tab 0: Mehrmonats-Planungsraster (Standard) */}
+          {/* Tab 1: Planung – Raster und Monatsdetail (Standard) */}
           <button
             id="tab-forecast-grid"
-            onClick={() => setActiveTab('grid')}
+            onClick={() => setActiveTab('planning')}
             className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
-              activeTab === 'grid'
+              activeTab === 'planning'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <LayoutGrid className={`w-4 h-4 ${activeTab === 'grid' ? 'text-emerald-600' : 'text-slate-400'}`} />
+            <LayoutGrid className={`w-4 h-4 ${activeTab === 'planning' ? 'text-emerald-600' : 'text-slate-400'}`} />
             <span>{t.viewModeGrid}</span>
           </button>
 
-          {/* Tab 1: Aggregated Project Forecast */}
+          {/* Tab 2: Projektübersicht */}
           <button
             id="tab-forecast-aggregated"
             onClick={() => setActiveTab('aggregated')}
@@ -234,7 +252,7 @@ export const ForecastView: React.FC = () => {
             <span>{t.viewModeAggregated}</span>
           </button>
 
-          {/* Tab 2: Employee Capacity & Overbooking Monitor */}
+          {/* Tab 3: Kapazität */}
           <button
             id="tab-forecast-capacity"
             onClick={() => setActiveTab('capacity')}
@@ -248,19 +266,6 @@ export const ForecastView: React.FC = () => {
             <span>{t.viewModeCapacity}</span>
           </button>
 
-          {/* Tab 3: Detailed Plan vs Actual Resource List */}
-          <button
-            id="tab-forecast-detail"
-            onClick={() => setActiveTab('detail')}
-            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
-              activeTab === 'detail'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className={`w-4 h-4 ${activeTab === 'detail' ? 'text-blue-600' : 'text-slate-400'}`} />
-            <span>{t.viewModeDetail}</span>
-          </button>
         </div>
 
         {/* Company Location Indicator */}
@@ -280,12 +285,32 @@ export const ForecastView: React.FC = () => {
       </div>
 
       {/* Render selected view mode */}
-      {activeTab === 'grid' ? (
-        <ForecastGridView filtersState={filtersState} onOpenPlanning={openPlanning} />
-      ) : activeTab === 'aggregated' ? (
+      {activeTab === 'planning' && (
+        <div id="forecast-planning-mode" role="group" aria-label={t.viewModeGrid} className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-fit">
+          {(['grid', 'month'] as const).map(mode => (
+            <button
+              key={mode}
+              id={`btn-planning-mode-${mode}`}
+              type="button"
+              aria-pressed={planningMode === mode}
+              onClick={() => setPlanningMode(mode)}
+              className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                planningMode === mode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {mode === 'grid' ? <LayoutGrid className="w-3.5 h-3.5" /> : <Calendar className="w-3.5 h-3.5" />}
+              {mode === 'grid' ? t.planningModeGrid : t.planningModeMonth}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {activeTab === 'aggregated' ? (
         <ProjectForecastSummaryView />
       ) : activeTab === 'capacity' ? (
         <EmployeeCapacityView />
+      ) : planningMode === 'grid' ? (
+        <ForecastGridView filtersState={filtersState} onOpenPlanning={openPlanning} onSelectMonth={openMonthDetail} />
       ) : (
         <div className="space-y-6">
           {/* Header */}
