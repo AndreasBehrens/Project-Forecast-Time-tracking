@@ -7,6 +7,7 @@ import {
   ForecastGridRow,
   buildGridRows,
   columnTotals,
+  defaultPlanningMonth,
   isUserOverbookedIn,
   matchesQuickFilters,
   monthPhase,
@@ -25,7 +26,7 @@ export interface GridCellTarget {
 
 interface Props {
   filtersState: ReturnType<typeof useForecastQuickFilters>;
-  onOpenPlanning: (target?: GridCellTarget) => void;
+  onOpenPlanning: (target?: GridCellTarget, defaultMonth?: string) => void;
 }
 
 const HORIZONS = [3, 6, 12] as const;
@@ -112,7 +113,7 @@ export const ForecastGridView: React.FC<Props> = ({ filtersState, onOpenPlanning
             <button
               id="btn-grid-new-forecast"
               type="button"
-              onClick={() => onOpenPlanning()}
+              onClick={() => onOpenPlanning(undefined, defaultPlanningMonth(startMonth, currentMonthKey()))}
               className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" /> {t.saveForecast}

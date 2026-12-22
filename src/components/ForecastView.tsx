@@ -34,7 +34,8 @@ import {
   monthPhase,
   monthShortLabel,
   overbookingPreview,
-  planVsActualColumns
+  planVsActualColumns,
+  sanitizeFilters
 } from '../utils/forecastGrid';
 
 /** Kapazität je Person für einen Monat (vorhandene Logik aus /api/forecasts/employee-capacity). */
@@ -76,10 +77,21 @@ export const ForecastView: React.FC = () => {
     getPlanVsActual,
     currentUser,
     organization,
-    language
+    language,
+    clients
   } = useApp();
   const filtersState = useForecastQuickFilters();
   const [filters, setFilters] = filtersState;
+
+  // Gemerkte Filter auf veraltete IDs prüfen, damit keine Planungen unsichtbar weggefiltert werden.
+  useEffect(() => {
+    const next = sanitizeFilters(filters, {
+      clientIds: clients.map(c => c.id),
+      projectIds: projects.map(p => p.id),
+      userIds: users.map(u => u.id)
+    });
+    if (next !== filters) setFilters(next);
+  }, [filters, clients, projects, users]);
 
   // Finanzspalten (Geplanter Umsatz / Geplante Marge): Superadmin + Admin
   const canViewFinancials = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN' || currentUser?.id === 'u-1';
@@ -114,7 +126,7 @@ export const ForecastView: React.FC = () => {
   const dialogCapacity = useMonthCapacity(fcMonth, showNewForecastModal, forecasts, currentUser?.id);
 
   /** Öffnet den Planungsdialog, optional vorbelegt (z. B. aus einer Rasterzelle). */
-  const openPlanning = (target?: GridCellTarget) => {
+  const openPlanning = (target?: GridCellTarget, defaultMonth?: string) => {
     if (target) {
       setFcProjectId(target.projectId);
       setFcUserId(target.userId);
@@ -122,7 +134,7 @@ export const ForecastView: React.FC = () => {
       setFcHours(target.plannedHours !== undefined ? String(target.plannedHours) : '40');
       setFcChangeReason(target.plannedHours !== undefined ? 'SCOPE_CHANGE' : 'INITIAL_PLANNING');
     } else {
-      setFcMonth(activeTab === 'detail' ? selectedMonth : currentMonthKey());
+      setFcMonth(defaultMonth ?? (activeTab === 'detail' ? selectedMonth : currentMonthKey()));
     }
     setShowNewForecastModal(true);
   };

@@ -196,6 +196,34 @@ export function parseStoredFilters(raw: string | null | undefined): ForecastQuic
   }
 }
 
+/**
+ * Entfernt gemerkte Filter-IDs, die es (z. B. nach Mandantenwechsel oder in einer anderen
+ * Umgebung) nicht mehr gibt. Sonst zeigt die Auswahl „Alle“, filtert aber unsichtbar weiter.
+ * Leere Listen (Daten noch nicht geladen) lassen den Filter unverändert.
+ */
+export function sanitizeFilters(
+  f: ForecastQuickFilters,
+  known: { clientIds: string[]; projectIds: string[]; userIds: string[] }
+): ForecastQuickFilters {
+  const keep = (id: string, ids: string[]) => (!id || ids.length === 0 || ids.includes(id) ? id : '');
+  const next = {
+    ...f,
+    clientId: keep(f.clientId, known.clientIds),
+    projectId: keep(f.projectId, known.projectIds),
+    userId: keep(f.userId, known.userIds),
+  };
+  return next.clientId === f.clientId && next.projectId === f.projectId && next.userId === f.userId ? f : next;
+}
+
+/**
+ * Vorbelegter Monat für „Forecast speichern“ aus dem Raster: der erste sichtbare Monat,
+ * frühestens der aktuelle (statt immer des aktuellen Monats, sonst landen Planungen für
+ * z. B. Q1 2027 unbemerkt im Dezember 2026).
+ */
+export function defaultPlanningMonth(visibleStart: string, currentMonth: string): string {
+  return visibleStart > currentMonth ? visibleStart : currentMonth;
+}
+
 export function activeFilterCount(f: ForecastQuickFilters): number {
   return [f.clientId, f.projectId, f.userId, f.billingModel].filter(Boolean).length + (f.overbookedOnly ? 1 : 0);
 }
