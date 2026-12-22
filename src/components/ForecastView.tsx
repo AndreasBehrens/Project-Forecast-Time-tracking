@@ -18,13 +18,53 @@ import {
   Users,
   MapPin,
   ShieldAlert,
-  UserCheck
+  UserCheck,
+  LayoutGrid
 } from 'lucide-react';
 import { ProjectForecastSummaryView } from './ProjectForecastSummaryView';
 import { EmployeeCapacityView } from './EmployeeCapacityView';
 import { CompanyLocationModal } from './CompanyLocationModal';
 import { ForecastHistoryModal } from './ForecastHistoryModal';
 import { currentMonthKey } from '../utils/forecastPeriods';
+import { ForecastGridView, GridCellTarget } from './ForecastGridView';
+import { ForecastQuickFilterBar, fmt, useForecastQuickFilters } from './ForecastQuickFilters';
+import {
+  ForecastCapacityCell,
+  matchesQuickFilters,
+  monthPhase,
+  monthShortLabel,
+  overbookingPreview,
+  planVsActualColumns
+} from '../utils/forecastGrid';
+
+/** Kapazität je Person für einen Monat (vorhandene Logik aus /api/forecasts/employee-capacity). */
+function useMonthCapacity(month: string, enabled: boolean, reloadKey: unknown, actorId?: string) {
+  const [capacity, setCapacity] = useState<Record<string, ForecastCapacityCell>>({});
+  useEffect(() => {
+    if (!enabled || !/^\d{4}-\d{2}$/.test(month)) return;
+    let cancelled = false;
+    fetch(`/api/forecasts/employee-capacity?periodType=MONTH&periodKey=${month}`, {
+      headers: { 'x-user-id': actorId || '' }
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (cancelled || !d) return;
+        const map: Record<string, ForecastCapacityCell> = {};
+        (d.employees || []).forEach((e: any) => {
+          map[e.userId] = {
+            capacityHours: e.targetCapacityHours,
+            plannedHours: e.totalPlannedHours,
+            isOverbooked: e.isOverbooked,
+            overbookingHours: e.overbookingHours
+          };
+        });
+        setCapacity(map);
+      })
+      .catch(() => { if (!cancelled) setCapacity({}); });
+    return () => { cancelled = true; };
+  }, [month, enabled, reloadKey, actorId]);
+  return capacity;
+}
 
 export const ForecastView: React.FC = () => {
   const {
@@ -35,13 +75,16 @@ export const ForecastView: React.FC = () => {
     saveForecast,
     getPlanVsActual,
     currentUser,
-    organization
+    organization,
+    language
   } = useApp();
+  const filtersState = useForecastQuickFilters();
+  const [filters, setFilters] = filtersState;
 
   // Finanzspalten (Geplanter Umsatz / Geplante Marge): Superadmin + Admin
   const canViewFinancials = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN' || currentUser?.id === 'u-1';
 
-  const [activeTab, setActiveTab] = useState<'aggregated' | 'capacity' | 'detail'>('aggregated');
+  const [activeTab, setActiveTab] = useState<'grid' | 'aggregated' | 'capacity' | 'detail'>('grid');
   const [selectedMonth, setSelectedMonth] = useState(() => currentMonthKey());
   const [comparisonList, setComparisonList] = useState<ForecastComparisonItem[]>([]);
   const [showNewForecastModal, setShowNewForecastModal] = useState(false);
@@ -65,6 +108,39 @@ export const ForecastView: React.FC = () => {
   const [fcHours, setFcHours] = useState('40');
   const [fcChangeReason, setFcChangeReason] = useState<string>('INITIAL_PLANNING');
   const [fcChangeNote, setFcChangeNote] = useState('');
+  const [fcMonth, setFcMonth] = useState(() => currentMonthKey());
+
+  const detailCapacity = useMonthCapacity(selectedMonth, activeTab === 'detail', forecasts, currentUser?.id);
+  const dialogCapacity = useMonthCapacity(fcMonth, showNewForecastModal, forecasts, currentUser?.id);
+
+  /** Öffnet den Planungsdialog, optional vorbelegt (z. B. aus einer Rasterzelle). */
+  const openPlanning = (target?: GridCellTarget) => {
+    if (target) {
+      setFcProjectId(target.projectId);
+      setFcUserId(target.userId);
+      setFcMonth(target.month);
+      setFcHours(target.plannedHours !== undefined ? String(target.plannedHours) : '40');
+      setFcChangeReason(target.plannedHours !== undefined ? 'SCOPE_CHANGE' : 'INITIAL_PLANNING');
+    } else {
+      setFcMonth(activeTab === 'detail' ? selectedMonth : currentMonthKey());
+    }
+    setShowNewForecastModal(true);
+  };
+
+  // Aktuell gültiger Planwert (neueste Version) der gewählten Kombination im Dialogmonat
+  const existingCellHours = useMemo(() => {
+    const matches = forecasts.filter(f => f.projectId === fcProjectId && f.userId === fcUserId && f.month === fcMonth);
+    if (matches.length === 0) return 0;
+    return matches.reduce((a, b) => (b.version > a.version ? b : a)).plannedHours;
+  }, [forecasts, fcProjectId, fcUserId, fcMonth]);
+
+  // Überbuchungshinweis im Dialog (blockiert das Speichern nicht). Archivierte/interne Projekte
+  // zählen in der Kapazitätslogik nicht mit, daher dort kein Hinweis.
+  const dialogOverbooking = useMemo(() => {
+    const project = projects.find(p => p.id === fcProjectId);
+    if (!project || project.status === 'ARCHIVED' || project.clientId === 'c-5') return null;
+    return overbookingPreview(dialogCapacity[fcUserId], existingCellHours, parseFloat(fcHours) || 0);
+  }, [dialogCapacity, fcUserId, fcProjectId, projects, existingCellHours, fcHours]);
 
   // Nur Mitarbeiter, die auf das gewählte Projekt buchen dürfen (gleiche Regel wie TimeTrackerView)
   const allowedUsersForProject = useMemo(() => {
@@ -99,7 +175,7 @@ export const ForecastView: React.FC = () => {
     await saveForecast({
       projectId: fcProjectId,
       userId: fcUserId,
-      month: selectedMonth,
+      month: fcMonth,
       plannedHours: parseFloat(fcHours) || 0,
       changeReason: fcChangeReason as any,
       changeNote: fcChangeNote.trim() || undefined
@@ -108,18 +184,42 @@ export const ForecastView: React.FC = () => {
     setShowNewForecastModal(false);
   };
 
-  const totalPlannedHours = comparisonList.reduce((sum, item) => sum + item.plannedHours, 0);
-  const totalActualHours = comparisonList.reduce((sum, item) => sum + item.actualHoursSoFar, 0);
-  const totalExtrapolatedHours = comparisonList.reduce((sum, item) => sum + item.extrapolatedHoursMonthEnd, 0);
-  const totalPlannedRevenue = comparisonList.reduce((sum, item) => sum + item.plannedRevenue, 0);
+  const phase = monthPhase(selectedMonth, currentMonthKey());
+  const cols = planVsActualColumns(phase);
+  const filteredComparison = useMemo(() => comparisonList.filter(row =>
+    matchesQuickFilters(
+      { ...row, clientId: projects.find(p => p.id === row.projectId)?.clientId },
+      filters,
+      uid => !!detailCapacity[uid]?.isOverbooked
+    )
+  ), [comparisonList, filters, detailCapacity, projects]);
 
-  const exceededCount = comparisonList.filter(item => item.isThresholdExceeded).length;
+  const totalPlannedHours = filteredComparison.reduce((sum, item) => sum + item.plannedHours, 0);
+  const totalActualHours = filteredComparison.reduce((sum, item) => sum + item.actualHoursSoFar, 0);
+  const totalExtrapolatedHours = filteredComparison.reduce((sum, item) => sum + item.extrapolatedHoursMonthEnd, 0);
+  const totalPlannedRevenue = filteredComparison.reduce((sum, item) => sum + item.plannedRevenue, 0);
+
+  const exceededCount = phase === 'future' ? 0 : filteredComparison.filter(item => item.isThresholdExceeded).length;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-150">
       {/* Top View Navigation Bar */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-2 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 w-full sm:w-auto bg-slate-100 p-1 rounded-xl">
+          {/* Tab 0: Mehrmonats-Planungsraster (Standard) */}
+          <button
+            id="tab-forecast-grid"
+            onClick={() => setActiveTab('grid')}
+            className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'grid'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <LayoutGrid className={`w-4 h-4 ${activeTab === 'grid' ? 'text-emerald-600' : 'text-slate-400'}`} />
+            <span>{t.viewModeGrid}</span>
+          </button>
+
           {/* Tab 1: Aggregated Project Forecast */}
           <button
             id="tab-forecast-aggregated"
@@ -180,7 +280,9 @@ export const ForecastView: React.FC = () => {
       </div>
 
       {/* Render selected view mode */}
-      {activeTab === 'aggregated' ? (
+      {activeTab === 'grid' ? (
+        <ForecastGridView filtersState={filtersState} onOpenPlanning={openPlanning} />
+      ) : activeTab === 'aggregated' ? (
         <ProjectForecastSummaryView />
       ) : activeTab === 'capacity' ? (
         <EmployeeCapacityView />
@@ -209,13 +311,21 @@ export const ForecastView: React.FC = () => {
 
               <button
                 id="btn-open-forecast-modal"
-                onClick={() => setShowNewForecastModal(true)}
+                onClick={() => openPlanning()}
                 className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center justify-center gap-1.5 shadow-xs transition-colors w-full sm:w-auto shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>{t.saveForecast}</span>
               </button>
             </div>
+          </div>
+
+          {/* Schnellfilter + Hinweis zur Monatsart (vergangen / laufend / künftig) */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 space-y-2">
+            <ForecastQuickFilterBar filters={filters} onChange={setFilters} />
+            <p id="forecast-phase-hint" className="text-[11px] text-slate-500">
+              {phase === 'past' ? t.phasePastHint : phase === 'current' ? t.phaseCurrentHint : t.phaseFutureHint}
+            </p>
           </div>
 
           {/* Threshold Exceeded Warning Banner */}
@@ -241,18 +351,23 @@ export const ForecastView: React.FC = () => {
               <div className="text-[11px] text-slate-500">{selectedMonth}</div>
             </div>
 
+            {cols.actual && (
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{t.actualHours}</div>
               <div className="text-2xl font-bold text-slate-900">{totalActualHours.toFixed(1)}h</div>
-              <div className="text-[11px] text-emerald-600 font-medium">{t.liveExtrapolationBadge}</div>
+              {phase === 'current' && <div className="text-[11px] text-emerald-600 font-medium">{t.liveExtrapolationBadge}</div>}
             </div>
+            )}
 
+            {cols.extrapolated && (
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{t.extrapolatedHours}</div>
               <div className="text-2xl font-bold text-slate-900">{totalExtrapolatedHours.toFixed(1)}h</div>
               <div className="text-[11px] text-slate-500">{t.hoursFormulaHint}</div>
             </div>
+            )}
 
+            {canViewFinancials && (
             <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs space-y-1">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{t.plannedRevenue}</div>
               <div className="text-2xl font-bold text-emerald-700">
@@ -260,15 +375,18 @@ export const ForecastView: React.FC = () => {
               </div>
               <div className="text-[11px] text-slate-500">{t.revenue}</div>
             </div>
+            )}
           </div>
 
           {/* Plan vs. Actual Comparison Table */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
             <div className="p-4 bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-700 flex items-center justify-between">
               <span>{t.forecastTitle} ({selectedMonth})</span>
-              <span className="text-[11px] text-slate-500 font-normal">
-                {t.hoursFormulaHint}
-              </span>
+              {cols.extrapolated && (
+                <span className="text-[11px] text-slate-500 font-normal">
+                  {t.hoursFormulaHint}
+                </span>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -279,25 +397,25 @@ export const ForecastView: React.FC = () => {
                     <th className="px-4 py-3">{t.teamMembers}</th>
                     <th className="px-4 py-3">{t.billingModel}</th>
                     <th className="px-4 py-3 text-right">{t.plannedHours}</th>
-                    <th className="px-4 py-3 text-right">{t.actualHours}</th>
-                    <th className="px-4 py-3 text-right font-bold text-slate-800">{t.extrapolatedHours}</th>
-                    <th className="px-4 py-3 text-right">{t.deviation}</th>
+                    {cols.actual && <th className="px-4 py-3 text-right">{t.actualHours}</th>}
+                    {cols.extrapolated && <th className="px-4 py-3 text-right font-bold text-slate-800">{t.extrapolatedHours}</th>}
+                    {cols.deviation && <th className="px-4 py-3 text-right">{t.deviation}</th>}
                     {canViewFinancials && <th className="px-4 py-3 text-right">{t.plannedRevenue}</th>}
                     {canViewFinancials && <th className="px-4 py-3 text-right">{t.plannedMargin}</th>}
                     <th className="px-4 py-3 text-center">{t.versionHistory}</th>
-                    <th className="px-4 py-3 text-center">{t.status}</th>
+                    {cols.deviation && <th className="px-4 py-3 text-center">{t.status}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {comparisonList.length === 0 ? (
+                  {filteredComparison.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
                         {t.noData}
                       </td>
                     </tr>
                   ) : (
-                    comparisonList.map((row, index) => (
-                      <tr key={index} className={`hover:bg-slate-50/70 ${row.isThresholdExceeded ? 'bg-amber-50/30' : ''}`}>
+                    filteredComparison.map((row, index) => (
+                      <tr key={index} className={`hover:bg-slate-50/70 ${cols.deviation && row.isThresholdExceeded ? 'bg-amber-50/30' : ''}`}>
                         <td className="px-4 py-3 font-semibold text-slate-900">{row.projectName}</td>
                         <td className="px-4 py-3 text-slate-700">{row.userName}</td>
                         <td className="px-4 py-3">
@@ -307,11 +425,24 @@ export const ForecastView: React.FC = () => {
                             {row.billingModel === 'FIXED_PRICE' ? t.fixedPrice : 'T&M'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right font-medium text-slate-700">{row.plannedHours}h</td>
-                        <td className="px-4 py-3 text-right text-slate-600">{row.actualHoursSoFar}h</td>
+                        <td
+                          className={`px-4 py-3 text-right font-medium ${detailCapacity[row.userId]?.isOverbooked ? 'text-rose-700 bg-rose-50' : 'text-slate-700'}`}
+                          title={detailCapacity[row.userId]?.isOverbooked ? fmt(t.gridOverbookedTooltip, {
+                            name: row.userName,
+                            planned: detailCapacity[row.userId].plannedHours,
+                            capacity: detailCapacity[row.userId].capacityHours,
+                            over: detailCapacity[row.userId].overbookingHours
+                          }) : undefined}
+                        >
+                          {row.plannedHours}h
+                        </td>
+                        {cols.actual && <td className="px-4 py-3 text-right text-slate-600">{row.actualHoursSoFar}h</td>}
+                        {cols.extrapolated && (
                         <td className="px-4 py-3 text-right font-bold text-slate-900">
                           {row.extrapolatedHoursMonthEnd.toFixed(1)}h
                         </td>
+                        )}
+                        {cols.deviation && (
                         <td className="px-4 py-3 text-right">
                           <span className={`font-bold ${
                             Math.abs(row.hoursDeviationPercent) > 20
@@ -323,6 +454,7 @@ export const ForecastView: React.FC = () => {
                             {row.hoursDeviationPercent > 0 ? `+${row.hoursDeviationPercent}%` : `${row.hoursDeviationPercent}%`}
                           </span>
                         </td>
+                        )}
                         {canViewFinancials && (
                           <td className="px-4 py-3 text-right font-medium text-slate-800">
                             {row.plannedRevenue.toLocaleString(undefined, { style: 'currency', currency: 'EUR' })}
@@ -351,6 +483,7 @@ export const ForecastView: React.FC = () => {
                             <History className="w-4 h-4" />
                           </button>
                         </td>
+                        {cols.deviation && (
                         <td className="px-4 py-3 text-center">
                           {row.isThresholdExceeded ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">
@@ -362,6 +495,7 @@ export const ForecastView: React.FC = () => {
                             </span>
                           )}
                         </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -370,119 +504,148 @@ export const ForecastView: React.FC = () => {
             </div>
           </div>
 
-          {/* Modal for adding/adjusting single forecast with Change Reason & Audit */}
-          {showNewForecastModal && (
-            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-              <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <History className="w-4 h-4 text-indigo-600" />
-                    {t.saveForecast}
-                  </h3>
-                </div>
+        </div>
+      )}
 
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {t.historyAuditTrailDesc}
-                </p>
-
-                <form onSubmit={handleSaveForecast} className="space-y-3.5 text-xs">
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">{t.project}</label>
-                    <select
-                      id="select-fc-project"
-                      value={fcProjectId}
-                      onChange={e => setFcProjectId(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800"
-                    >
-                      {projects.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">{t.teamMembers}</label>
-                    <select
-                      id="select-fc-user"
-                      value={fcUserId}
-                      onChange={e => setFcUserId(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800"
-                    >
-                      {allowedUsersForProject.length === 0 ? (
-                        <option value="">— Kein Team zugewiesen —</option>
-                      ) : (
-                        allowedUsersForProject.map(u => (
-                          <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">{t.plannedHours} ({selectedMonth})</label>
-                    <input
-                      id="input-fc-hours"
-                      type="number"
-                      required
-                      step="1"
-                      min="0"
-                      value={fcHours}
-                      onChange={e => setFcHours(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
-                    />
-                  </div>
-
-                  {/* Change Reason */}
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">{t.changeReason}</label>
-                    <select
-                      id="select-fc-reason"
-                      value={fcChangeReason}
-                      onChange={e => setFcChangeReason(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800"
-                    >
-                      <option value="INITIAL_PLANNING">{t.reasonInitialPlanning}</option>
-                      <option value="SCOPE_CHANGE">{t.reasonScopeChange}</option>
-                      <option value="STAFFING_CHANGE">{t.reasonStaffingChange}</option>
-                      <option value="DELAY">{t.reasonDelay}</option>
-                      <option value="CLIENT_REQUEST">{t.reasonClientRequest}</option>
-                      <option value="BUDGET_ADJUSTMENT">{t.reasonBudgetAdjustment}</option>
-                      <option value="OTHER">{t.reasonOther}</option>
-                    </select>
-                  </div>
-
-                  {/* Change Note */}
-                  <div>
-                    <label className="font-semibold text-slate-700 block mb-1">{t.changeNote}</label>
-                    <textarea
-                      id="input-fc-note"
-                      rows={2}
-                      placeholder={t.changeNotePlaceholder}
-                      value={fcChangeNote}
-                      onChange={e => setFcChangeNote(e.target.value)}
-                      className="w-full border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 resize-none"
-                    />
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => setShowNewForecastModal(false)}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-                    >
-                      {t.cancel}
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors shadow-xs"
-                    >
-                      {t.saveForecast}
-                    </button>
-                  </div>
-                </form>
-              </div>
+      {/* Modal for adding/adjusting single forecast with Change Reason & Audit */}
+      {showNewForecastModal && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-600" />
+                {t.saveForecast}
+              </h3>
             </div>
-          )}
+
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {t.historyAuditTrailDesc}
+            </p>
+
+            <form onSubmit={handleSaveForecast} className="space-y-3.5 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.project}</label>
+                <select
+                  id="select-fc-project"
+                  value={fcProjectId}
+                  onChange={e => setFcProjectId(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  {projects.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.teamMembers}</label>
+                <select
+                  id="select-fc-user"
+                  value={fcUserId}
+                  onChange={e => setFcUserId(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800"
+                >
+                  {allowedUsersForProject.length === 0 ? (
+                    <option value="">— Kein Team zugewiesen —</option>
+                  ) : (
+                    allowedUsersForProject.map(u => (
+                      <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.planMonthLabel}</label>
+                <input
+                  id="input-fc-month"
+                  type="month"
+                  required
+                  value={fcMonth}
+                  onChange={e => setFcMonth(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.plannedHours} ({fcMonth})</label>
+                <input
+                  id="input-fc-hours"
+                  type="number"
+                  required
+                  step="1"
+                  min="0"
+                  value={fcHours}
+                  onChange={e => setFcHours(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
+                />
+              </div>
+
+              {/* Überbuchungshinweis – informiert, blockiert aber nicht */}
+              {dialogOverbooking?.isOverbooked && (
+                <div id="fc-overbooking-warning" role="alert" className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    {fmt(t.overbookingDialogWarning, {
+                      name: users.find(u => u.id === fcUserId)?.name || fcUserId,
+                      month: monthShortLabel(fcMonth, language === 'en' ? 'en' : 'de'),
+                      planned: dialogOverbooking.plannedAfter,
+                      capacity: dialogOverbooking.capacityHours,
+                      over: dialogOverbooking.overbookingHours
+                    })}
+                  </span>
+                </div>
+              )}
+
+              {/* Change Reason */}
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.changeReason}</label>
+                <select
+                  id="select-fc-reason"
+                  value={fcChangeReason}
+                  onChange={e => setFcChangeReason(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value="INITIAL_PLANNING">{t.reasonInitialPlanning}</option>
+                  <option value="SCOPE_CHANGE">{t.reasonScopeChange}</option>
+                  <option value="STAFFING_CHANGE">{t.reasonStaffingChange}</option>
+                  <option value="DELAY">{t.reasonDelay}</option>
+                  <option value="CLIENT_REQUEST">{t.reasonClientRequest}</option>
+                  <option value="BUDGET_ADJUSTMENT">{t.reasonBudgetAdjustment}</option>
+                  <option value="OTHER">{t.reasonOther}</option>
+                </select>
+              </div>
+
+              {/* Change Note */}
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">{t.changeNote}</label>
+                <textarea
+                  id="input-fc-note"
+                  rows={2}
+                  placeholder={t.changeNotePlaceholder}
+                  value={fcChangeNote}
+                  onChange={e => setFcChangeNote(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-xs text-slate-800 resize-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowNewForecastModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors shadow-xs"
+                >
+                  {t.saveForecast}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
