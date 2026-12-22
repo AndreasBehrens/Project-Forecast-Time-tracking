@@ -248,6 +248,15 @@ describe('Zentrale Fehlerbehandlung', () => {
       .send({ projectId: 'p-1', userId: 'u-1', month: '2025-06', plannedHours: -5 });
     expect(res.status).toBe(422);
   });
+
+  it('GET /api/forecasts/grid liefert das Mehrmonats-Raster', async () => {
+    const res = await authenticated('get', '/api/forecasts/grid?from=2027-01&months=3');
+    expect(res.status).toBe(200);
+    expect(res.body.months).toEqual(['2027-01', '2027-02', '2027-03']);
+    expect(Array.isArray(res.body.rows)).toBe(true);
+    expect(Array.isArray(res.body.cells)).toBe(true);
+    expect(typeof res.body.capacity).toBe('object');
+  });
 });
 
 describe('Rückwärtskompatibles Fehlerformat', () => {

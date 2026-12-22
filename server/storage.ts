@@ -47,6 +47,7 @@ import { getGermanHolidays, getWorkingDaysInRange, GERMAN_STATES, HolidayInfo } 
 import * as prismaStore from './prismaStore.js';
 import { DEFAULT_TIME_ZONE, endOfNextMonth, isValidTimeZone, todayInZone, userTimeZone } from '../src/utils/timeZone.js';
 import type { AppStateSnapshot } from './prismaStore.js';
+import { isMonthKey, monthRange, type ForecastCapacityMap, type ForecastGridCell, type ForecastGridResponse, type ForecastGridRowMeta } from '../src/utils/forecastGrid.js';
 import { applySchema, parseCsvObjects, CLOCKIFY_CSV_SCHEMA, BUILTIN_SCHEMAS, detectSchema, headerFingerprint, type ImportSchema, type SchemaRowResult, type SchemaDetection } from './import/schema.js';
 import { computeFingerprint, fingerprintOfTimeEntry, fingerprintOfWorkingTime, canUndoImportBatch, IMPORT_UNDO_WINDOW_DAYS } from './import/fingerprint.js';
 import { parseDate, parseTime, minutesBetween } from './import/normalizers.js';
@@ -3565,6 +3566,77 @@ export class StorageService {
     });
   }
 
+  /**
+   * Lese-Daten für das Mehrmonats-Planungsraster: neueste Planversion je Projekt × Person × Monat
+   * (Rollenfilter wie getForecasts), Ist-Stunden für vergangene/laufende Monate und die
+   * Kapazität je Person und Monat aus getEmployeeCapacitySummary. Keine Finanzwerte.
+   */
+  public getForecastGrid(fromMonth: string, monthCount: number, actorId?: string): ForecastGridResponse {
+    const count = Math.min(24, Math.max(1, Math.floor(monthCount) || 6));
+    const currentMonth = localISODate().substring(0, 7);
+    const start = isMonthKey(fromMonth) ? fromMonth : currentMonth;
+    const months = monthRange(start, count);
+    const monthSet = new Set(months);
+
+    const latest = new Map<string, ForecastEntry>();
+    this.getForecasts(undefined, undefined, actorId)
+      .filter(f => monthSet.has(f.month))
+      .forEach(f => {
+        const key = `${f.projectId}__${f.userId}__${f.month}`;
+        const prev = latest.get(key);
+        if (!prev || prev.version < f.version) latest.set(key, f);
+      });
+
+    const rowsMap = new Map<string, ForecastGridRowMeta>();
+    const cells: ForecastGridCell[] = [];
+    latest.forEach(fc => {
+      const project = this.projects.find(p => p.id === fc.projectId);
+      if (!project) return;
+      const rowKey = `${fc.projectId}__${fc.userId}`;
+      if (!rowsMap.has(rowKey)) {
+        const user = this.users.find(u => u.id === fc.userId);
+        rowsMap.set(rowKey, {
+          projectId: project.id,
+          projectName: project.name,
+          clientId: project.clientId,
+          clientName: project.clientName || this.clients.find(c => c.id === project.clientId)?.name || '',
+          billingModel: project.billingModel || 'TIME_AND_MATERIAL',
+          userId: fc.userId,
+          userName: user?.name || fc.userName || fc.userId,
+        });
+      }
+      const cell: ForecastGridCell = { projectId: fc.projectId, userId: fc.userId, month: fc.month, plannedHours: fc.plannedHours };
+      if (fc.month <= currentMonth) {
+        const [y, m] = fc.month.split('-').map(n => parseInt(n, 10));
+        const to = `${fc.month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+        const actual = this.timeEntries
+          .filter(t => t.orgId === this.activeOrgId && t.projectId === fc.projectId && t.userId === fc.userId && t.date >= `${fc.month}-01` && t.date <= to)
+          .reduce((sum, t) => sum + t.durationHoursDecimal, 0);
+        cell.actualHours = Math.round(actual * 10) / 10;
+      }
+      cells.push(cell);
+    });
+
+    const visibleUserIds = new Set(Array.from(rowsMap.values()).map(r => r.userId));
+    const capacity: ForecastCapacityMap = {};
+    if (visibleUserIds.size > 0) {
+      months.forEach(month => {
+        const summary = this.getEmployeeCapacitySummary({ periodType: 'MONTH', periodKey: month });
+        summary.employees.forEach((e: any) => {
+          if (!visibleUserIds.has(e.userId)) return;
+          (capacity[e.userId] ||= {})[month] = {
+            capacityHours: e.targetCapacityHours,
+            plannedHours: e.totalPlannedHours,
+            isOverbooked: e.isOverbooked,
+            overbookingHours: e.overbookingHours,
+          };
+        });
+      });
+    }
+
+    return { months, currentMonth, rows: Array.from(rowsMap.values()), cells, capacity };
+  }
+
   public getForecastPlanVsActual(month: string): ForecastComparisonItem[] {
     const list: ForecastComparisonItem[] = [];
     const [yearStr, monthStr] = month.split('-');
@@ -3667,7 +3739,7 @@ export class StorageService {
     thresholdPercent?: number;
   }) {
     const periodType = options.periodType || 'MONTH';
-    const periodKey = options.periodKey || '2026-08';
+    const periodKey = options.periodKey || localISODate().substring(0, 7);
     const threshold = options.thresholdPercent !== undefined ? options.thresholdPercent : this.thresholdPercent;
     const stateCode = this.organization.stateLocation || 'DE-BE';
 
@@ -4169,7 +4241,7 @@ export class StorageService {
     thresholdPercent?: number;
   }) {
     const periodType = options.periodType || 'MONTH';
-    const periodKey = options.periodKey || '2026-08';
+    const periodKey = options.periodKey || localISODate().substring(0, 7);
     const defaultStateCode = this.organization.stateLocation || 'DE-BE';
 
     const monthNamesDE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];

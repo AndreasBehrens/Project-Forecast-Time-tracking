@@ -1303,6 +1303,14 @@ export async function createApp(options: CreateAppOptions = {}): Promise<express
     res.json({ month, comparison });
   });
 
+  // Mehrmonats-Planungsraster (nur lesend): ?from=YYYY-MM&months=3|6|12
+  app.get('/api/forecasts/grid', (req, res) => {
+    const actorId = getActorId(req);
+    const from = String(req.query.from || '');
+    const months = parseInt(String(req.query.months || '6'), 10);
+    res.json(storage.getForecastGrid(from, months, actorId));
+  });
+
   app.get('/api/forecasts/history', (req, res) => {
     const { projectId, userId, month } = req.query as any;
     const history = storage.getForecastHistory(projectId, userId, month);
