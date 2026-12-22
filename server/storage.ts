@@ -57,6 +57,31 @@ export function localISODate(d: Date = new Date(), tz: string = DEFAULT_TIME_ZON
   return todayInZone(tz, d);
 }
 
+/**
+ * Ordnet jede Planung dem Mandanten ihres Projekts zu. Repariert Planungen, die durch die frühere
+ * Automigration (alle "fc-…"-IDs → Testmandant) beim Serverstart falsch verschoben wurden.
+ * Planungen ohne bekanntes Projekt bzw. ohne Projekt-Mandant bleiben unverändert.
+ * Gibt die Anzahl der korrigierten Planungen zurück.
+ */
+export function healForecastOrgIds(forecasts: ForecastEntry[], projects: Project[]): number {
+  const projectOrg = new Map<string, string | null>();
+  projects.forEach(p => {
+    if (!p.orgId) return;
+    const known = projectOrg.get(p.id);
+    // Gleiche Projekt-ID in mehreren Mandanten: nicht eindeutig → nichts verändern.
+    projectOrg.set(p.id, known === undefined || known === p.orgId ? p.orgId : null);
+  });
+  let healed = 0;
+  forecasts.forEach(fc => {
+    const orgId = projectOrg.get(fc.projectId);
+    if (orgId && fc.orgId !== orgId) {
+      fc.orgId = orgId;
+      healed++;
+    }
+  });
+  return healed;
+}
+
 /** Letzter Tag des Folgemonats (YYYY-MM-DD) – Zukunftsgrenze für Buchungen außer Urlaub/Elternzeit. */
 export function maxFutureBookingDate(today: string = localISODate()): string {
   return endOfNextMonth(today);
@@ -392,11 +417,14 @@ export class StorageService {
               te.orgId = 'org-insight-arcs-01';
             }
           });
-          this.forecasts.forEach(fc => {
-            if (fc.id.startsWith('fc-')) {
-              fc.orgId = 'org-insight-arcs-01';
-            }
-          });
+          // Früher: jede Planung mit ID "fc-…" wurde in den Testmandanten verschoben. Da saveForecast
+          // ebenfalls IDs "fc-<timestamp>" vergibt, landeten echte Planungen nach jedem Neustart im
+          // Testmandanten. Jetzt gilt: eine Planung gehört zum Mandanten ihres Projekts
+          // (Demo-Planungen hängen an den Demo-Projekten p-1..p-5 und bleiben im Testmandanten).
+          const healedForecasts = healForecastOrgIds(this.forecasts, this.projects);
+          if (healedForecasts > 0) {
+            console.log(`[automigration] ${healedForecasts} Planung(en) dem Mandanten ihres Projekts zugeordnet.`);
+          }
 
           // 7. Default active org to org-insight-arcs-prod (Hauptmandant)
           if (!this.activeOrgId) {

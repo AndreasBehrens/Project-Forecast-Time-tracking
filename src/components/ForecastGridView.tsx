@@ -27,11 +27,13 @@ export interface GridCellTarget {
 interface Props {
   filtersState: ReturnType<typeof useForecastQuickFilters>;
   onOpenPlanning: (target?: GridCellTarget, defaultMonth?: string) => void;
+  /** Klick auf einen Monatskopf öffnet das Monatsdetail (Plan vs. Ist) dieses Monats. */
+  onSelectMonth?: (month: string) => void;
 }
 
 const HORIZONS = [3, 6, 12] as const;
 
-export const ForecastGridView: React.FC<Props> = ({ filtersState, onOpenPlanning }) => {
+export const ForecastGridView: React.FC<Props> = ({ filtersState, onOpenPlanning, onSelectMonth }) => {
   const { t, language, forecasts, currentUser } = useApp();
   const [filters, setFilters] = filtersState;
   const [startMonth, setStartMonth] = useState(() => currentMonthKey());
@@ -136,7 +138,17 @@ export const ForecastGridView: React.FC<Props> = ({ filtersState, onOpenPlanning
                     const phase = monthPhase(m, currentMonth);
                     return (
                       <th key={m} className={`px-3 py-3 text-right whitespace-nowrap ${phase === 'current' ? 'text-emerald-700' : phase === 'past' ? 'text-slate-400' : ''}`}>
-                        {monthShortLabel(m, lang)}
+                        {onSelectMonth ? (
+                          <button
+                            type="button"
+                            data-testid={`grid-month-${m}`}
+                            title={t.gridOpenMonthDetail}
+                            onClick={() => onSelectMonth(m)}
+                            className="underline decoration-dotted underline-offset-2 hover:text-emerald-700"
+                          >
+                            {monthShortLabel(m, lang)}
+                          </button>
+                        ) : monthShortLabel(m, lang)}
                         {phase === 'current' && <div className="text-[9px] font-medium uppercase">{t.gridCurrentMonth}</div>}
                       </th>
                     );
