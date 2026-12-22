@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { installConsoleFileLogging } from './server/logging.js';
+import { logTlsPosture } from './server/tlsPosture.js';
 import path from 'node:path';
 
 const stopFileLogging = installConsoleFileLogging();
@@ -13,6 +14,9 @@ console.info('[STARTUP_TRACE] server process booted', {
   logFile: LOG_FILE,
   nodeEnv: process.env.NODE_ENV || 'development'
 });
+
+// Post-Quanten-Lagebild der Laufzeit (nur Log, siehe docs/POST_QUANTUM_INVENTAR.md, PQ-004).
+logTlsPosture();
 
 /**
  * Produktiv-Bootstrap: erstellt die Express-App (inkl. statischer Auslieferung),
