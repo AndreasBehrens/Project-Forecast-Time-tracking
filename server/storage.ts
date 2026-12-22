@@ -3667,7 +3667,7 @@ export class StorageService {
     thresholdPercent?: number;
   }) {
     const periodType = options.periodType || 'MONTH';
-    const periodKey = options.periodKey || '2026-08';
+    const periodKey = options.periodKey || localISODate().substring(0, 7);
     const threshold = options.thresholdPercent !== undefined ? options.thresholdPercent : this.thresholdPercent;
     const stateCode = this.organization.stateLocation || 'DE-BE';
 
@@ -4169,7 +4169,7 @@ export class StorageService {
     thresholdPercent?: number;
   }) {
     const periodType = options.periodType || 'MONTH';
-    const periodKey = options.periodKey || '2026-08';
+    const periodKey = options.periodKey || localISODate().substring(0, 7);
     const defaultStateCode = this.organization.stateLocation || 'DE-BE';
 
     const monthNamesDE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];

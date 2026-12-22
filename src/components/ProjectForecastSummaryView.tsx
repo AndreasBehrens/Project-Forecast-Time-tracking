@@ -32,6 +32,7 @@ import {
 import { CompanyLocationModal } from './CompanyLocationModal';
 import { ForecastHistoryModal } from './ForecastHistoryModal';
 import { ChartExpandedModal } from './ChartExpandedModal';
+import { defaultPeriodKey, quarterOptions, halfYearOptions, yearOptions } from '../utils/forecastPeriods';
 
 export const ProjectForecastSummaryView: React.FC = () => {
   const {
@@ -44,7 +45,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
 
   // Filter States
   const [periodType, setPeriodType] = useState<'MONTH' | 'QUARTER' | 'HALF_YEAR' | 'YEAR'>('QUARTER');
-  const [periodKey, setPeriodKey] = useState('2026-Q3');
+  const [periodKey, setPeriodKey] = useState(() => defaultPeriodKey('QUARTER'));
   const [selectedClientId, setSelectedClientId] = useState('');
   const [selectedBillingModel, setSelectedBillingModel] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -248,7 +249,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 id="btn-period-month"
                 onClick={() => {
                   setPeriodType('MONTH');
-                  setPeriodKey('2026-08');
+                  setPeriodKey(defaultPeriodKey('MONTH'));
                 }}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   periodType === 'MONTH' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -260,7 +261,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 id="btn-period-quarter"
                 onClick={() => {
                   setPeriodType('QUARTER');
-                  setPeriodKey('2026-Q3');
+                  setPeriodKey(defaultPeriodKey('QUARTER'));
                 }}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   periodType === 'QUARTER' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -272,7 +273,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 id="btn-period-half-year"
                 onClick={() => {
                   setPeriodType('HALF_YEAR');
-                  setPeriodKey('2026-H2');
+                  setPeriodKey(defaultPeriodKey('HALF_YEAR'));
                 }}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   periodType === 'HALF_YEAR' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -284,7 +285,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 id="btn-period-year"
                 onClick={() => {
                   setPeriodType('YEAR');
-                  setPeriodKey('2026');
+                  setPeriodKey(defaultPeriodKey('YEAR'));
                 }}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   periodType === 'YEAR' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -311,10 +312,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 onChange={e => setPeriodKey(e.target.value)}
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800"
               >
-                <option value="2026-Q1">Q1 2026</option>
-                <option value="2026-Q2">Q2 2026</option>
-                <option value="2026-Q3">Q3 2026</option>
-                <option value="2026-Q4">Q4 2026</option>
+                {quarterOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             )}
             {periodType === 'HALF_YEAR' && (
@@ -324,8 +322,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 onChange={e => setPeriodKey(e.target.value)}
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800"
               >
-                <option value="2026-H1">H1 2026</option>
-                <option value="2026-H2">H2 2026</option>
+                {halfYearOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             )}
             {periodType === 'YEAR' && (
@@ -335,8 +332,7 @@ export const ProjectForecastSummaryView: React.FC = () => {
                 onChange={e => setPeriodKey(e.target.value)}
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800"
               >
-                <option value="2026">2026</option>
-                <option value="2025">2025</option>
+                {yearOptions().map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             )}
 

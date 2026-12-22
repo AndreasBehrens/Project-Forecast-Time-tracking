@@ -24,6 +24,7 @@ import { ProjectForecastSummaryView } from './ProjectForecastSummaryView';
 import { EmployeeCapacityView } from './EmployeeCapacityView';
 import { CompanyLocationModal } from './CompanyLocationModal';
 import { ForecastHistoryModal } from './ForecastHistoryModal';
+import { currentMonthKey } from '../utils/forecastPeriods';
 
 export const ForecastView: React.FC = () => {
   const {
@@ -41,7 +42,7 @@ export const ForecastView: React.FC = () => {
   const canViewFinancials = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN' || currentUser?.id === 'u-1';
 
   const [activeTab, setActiveTab] = useState<'aggregated' | 'capacity' | 'detail'>('aggregated');
-  const [selectedMonth, setSelectedMonth] = useState('2026-08');
+  const [selectedMonth, setSelectedMonth] = useState(() => currentMonthKey());
   const [comparisonList, setComparisonList] = useState<ForecastComparisonItem[]>([]);
   const [showNewForecastModal, setShowNewForecastModal] = useState(false);
   const [showLocationModal, setShowLocationModal] = useState(false);
